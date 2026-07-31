@@ -108,7 +108,7 @@ def build_image():
         sh.podman("build", "--tag", IMAGE_NAME, package_dir)
 
 
-def check_dependencies():
+def check_dependencies(cdi):
     """Make sure podman is installed. Set up CDI."""
     try:
         images = sh.podman("image", "list", IMAGE_NAME)
@@ -120,7 +120,7 @@ def check_dependencies():
         note("podman is not installed")
         return False
 
-    if not (Path.home() / ".cdi" / "nvidia.yaml").exists():
+    if cdi and not (Path.home() / ".cdi" / "nvidia.yaml").exists():
         note("nvidia CDI not installed. installing now...")
         install_cdi()
         return True
@@ -156,7 +156,8 @@ def get_mount_dirs():
 
 
 def main(command: str, cdi: bool = True):
-    check_dependencies()
+    if not check_dependencies(cdi):
+        return
 
     if cdi:
         cdi_args = [
