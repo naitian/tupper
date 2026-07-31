@@ -1,0 +1,22 @@
+[project]
+name = "tupper"
+version = "0.1.0"
+description = "Manage container for coding agent"
+readme = "README.md"
+authors = [
+    { name = "Naitian Zhou", email = "naitian@berkeley.edu" }
+]
+requires-python = ">=3.12"
+dependencies = [
+    "questionary>=2.1.1",
+    "rich>=13.8.0",
+    "sh>=2.4.0",
+    "typer>=0.27.0",
+]
+
+[project.scripts]
+tupper = "tupper:app"
+
+[build-system]
+requires = ["uv_build>=0.12.0,<0.13.0"]
+build-backend = "uv_build"

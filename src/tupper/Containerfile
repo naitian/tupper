@@ -1,0 +1,43 @@
+FROM docker.io/ubuntu:22.04
+
+# Avoid interactive prompts during package installation
+ENV DEBIAN_FRONTEND=noninteractive
+
+# ── Base OS tooling ──────────────────────────────────────────────────────────
+RUN apt-get update && apt-get install -y \
+    curl \
+    git \
+    build-essential \
+    ca-certificates \
+    nodejs \
+    npm \
+    && apt-get clean \
+    && rm -rf /var/lib/apt/lists/*
+
+RUN curl -fsSL https://pixi.sh/install.sh | sh
+ENV PATH="/root/.pixi/bin:${PATH}"
+RUN curl -LsSf https://astral.sh/uv/install.sh | sh
+
+# ── Claude CLI (Anthropic coding agent CLI) ──────────────────────────────────
+# https://docs.anthropic.com/en/docs/claude-code/setup
+# Install the claude CLI so AI agents can be invoked inside the sandbox container
+RUN curl -fsSL https://claude.ai/install.sh | bash
+ENV PATH="/root/.local/bin:${PATH}"
+RUN cat > /root/.claude.json << EOF
+{
+  "hasCompletedOnboarding": true,
+  "projects": {
+    "/workspace": {
+      "hasTrustDialogAccepted": true,
+      "projectOnboardingSeenCount": 0,
+      "hasCompletedProjectOnboarding": true
+    }
+  }
+}
+EOF
+
+# ── Workspace ────────────────────────────────────────────────────────────────
+WORKDIR /workspace
+
+# Default command: interactive shell
+CMD ["/bin/bash"]
