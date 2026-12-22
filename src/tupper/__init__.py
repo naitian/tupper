@@ -125,6 +125,8 @@ def check_dependencies(cdi):
         install_cdi()
         return True
 
+    return True
+
 
 def ask_for_symlinks():
     symlinks = [
@@ -155,7 +157,7 @@ def get_mount_dirs():
     return mount_dirs
 
 
-def main(command: str, cdi: bool = True):
+def main(command: list[str], cdi: bool = True):
     if not check_dependencies(cdi):
         return
 
@@ -183,10 +185,17 @@ def main(command: str, cdi: bool = True):
         *mount_args,
         "-it" if sys.stdin.isatty() else "-i",
         IMAGE_NAME,
-        command,
+        *command,
     ]
     os.execvp(argv[0], argv)  # never returns
 
 
+cli = typer.Typer(
+    context_settings={"allow_interspersed_args": False},
+    add_completion=False,
+)
+cli.command()(main)
+
+
 def app():
-    typer.run(main)
+    cli()
