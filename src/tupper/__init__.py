@@ -5,9 +5,9 @@ Workflow:
 
 - When this script is invoked, we search for the project root (a git dir)
 - We launch a container using podman (using our own base image w/ minimal pixi
-                                      and claude code install)
+                                      and Pi coding agent install)
 - We set up nvidia CDI
-- We mount ~/.claude as a volume (TODO: localize to current project?)
+- We mount ~/.pi/agent as a volume (TODO: localize to current project?)
 - We mount the current working directory as a volume
 - We check for any symlinks in the current working directory. For each of
   these, we prompt for whether to include them in the container startup. Save
@@ -23,6 +23,7 @@ import itertools
 import json
 import os
 import re
+import shutil
 import sys
 from importlib import resources
 from pathlib import Path
@@ -52,55 +53,75 @@ def note(msg):
     print(f"[bold yellow]Note:[/bold yellow] {msg}")
 
 
-def install_nvct():
-    """Installs NVCT locally without root using dpkg-deb"""
+def success(msg):
+    print(f"[bold green]{msg}[/bold green]")
 
-    NVCT_INSTALL_DIR.mkdir(exist_ok=True)
+
+def uninstall_nvct():
+    """Remove the locally installed NVCT files and downloaded packages."""
+    if NVCT_INSTALL_DIR.exists():
+        shutil.rmtree(NVCT_INSTALL_DIR)
+
+
+def uninstall_cdi():
+    """Remove the generated CDI configuration if it exists."""
+    CDI_PATH.unlink(missing_ok=True)
+
+
+def install_nvct():
+    """Install NVCT locally without root using dpkg-deb."""
     packages = [
         "nvidia-container-toolkit",
         "nvidia-container-toolkit-base",
         "libnvidia-container-tools",
         "libnvidia-container1",
     ]
+
+    uninstall_nvct()
+    NVCT_INSTALL_DIR.mkdir(parents=True, exist_ok=True)
     repository = sh.curl("-s", NVIDIA_REPO_PATH)
+    downloaded = {}
     for package in packages:
-        package_file_line = re.findall(f"Filename: ./{package}_.*.deb", repository)[-1]
-        package_filename = package_file_line.split()[-1]
+        matches = re.findall(f"Filename: ./{package}_.*.deb", repository)
+        if not matches:
+            raise RuntimeError(f"Could not find {package} in NVCT repository")
+        package_filename = matches[-1].split()[-1]
+        destination = NVCT_INSTALL_DIR / package_filename
         sh.curl(
             "-o",
-            NVCT_INSTALL_DIR / package_filename,
+            destination,
             "-L",
             NVIDIA_DOWNLOAD_PATH + package_filename,
         )
-    print(*NVCT_INSTALL_DIR.glob("nvidia-container-toolkit-base_*.deb"))
+        downloaded[package] = destination
+
     sh.dpkg_deb(
         "-x",
-        *NVCT_INSTALL_DIR.glob("nvidia-container-toolkit-base_*.deb"),
+        downloaded["nvidia-container-toolkit-base"],
         NVCT_INSTALL_DIR / "install",
     )
 
 
 def install_cdi():
-    try:
-        new_env = os.environ.copy()
-        new_env["LD_LIBRARY_PATH"] = (
-            str(NVCT_INSTALL_DIR / "install" / "usr" / "lib" / "x86_64-linux-gnu")
-            + ":"
-            + new_env.get("LD_LIBRARY_PATH", "")
-        )
-        sh.nvidia_ctk("cdi", "generate", f"--output={CDI_PATH}", _env=new_env)
-
-        # replace the nvidia-cdi-hook because we did a local install
-        hook_path = str(NVCT_INSTALL_DIR / "usr" / "bin" / "nvidia-cdi-hook")
-        # print(hook_path)
-        # sh.sed("-i", "-r", f"s#/usr/bin/nvidia-cdi-hook#{hook_path}#g", CDI_PATH)
-
-        return
-    except sh.CommandNotFound:
-        # continue on to installation
+    if not shutil.which("nvidia-ctk"):
         note("nvidia-ctk not installed. installing...")
         install_nvct()
-        install_cdi()
+    if not shutil.which("nvidia-ctk"):
+        raise RuntimeError("nvidia-ctk is not available after installation")
+
+    uninstall_cdi()
+    CDI_PATH.parent.mkdir(parents=True, exist_ok=True)
+    new_env = os.environ.copy()
+    new_env["LD_LIBRARY_PATH"] = (
+        str(NVCT_INSTALL_DIR / "install" / "usr" / "lib" / "x86_64-linux-gnu")
+        + ":"
+        + new_env.get("LD_LIBRARY_PATH", "")
+    )
+    sh.nvidia_ctk("cdi", "generate", f"--output={CDI_PATH}", _env=new_env)
+
+
+def get_image_id():
+    return str(sh.podman("image", "list", "--quiet", IMAGE_NAME)).strip()
 
 
 def build_image():
@@ -146,14 +167,17 @@ def ask_for_symlinks():
 
 
 def get_mount_dirs():
-    if (Path.cwd() / LOCAL_CONFIG).exists():
-        return json.load((Path.cwd() / LOCAL_CONFIG).open())["mounts"]
+    config_path = Path.cwd() / LOCAL_CONFIG
+    if config_path.exists():
+        with config_path.open() as config_file:
+            return json.load(config_file)["mounts"]
     mount_dirs = {
         str(Path.cwd()): "/workspace",
-        str(Path.home() / ".claude"): "/root/.claude",
+        str(Path.home() / ".pi" / "agent"): "/root/.pi/agent",
         **ask_for_symlinks(),
     }
-    json.dump({"mounts": mount_dirs}, (Path.cwd() / LOCAL_CONFIG).open("w"))
+    with config_path.open("w") as config_file:
+        json.dump({"mounts": mount_dirs}, config_file)
     return mount_dirs
 
 
@@ -190,12 +214,38 @@ def main(command: list[str], cdi: bool = True):
     os.execvp(argv[0], argv)  # never returns
 
 
+def update():
+    """Rebuild the container image."""
+    previous_id = get_image_id()
+    note("Rebuilding container image...")
+    build_image()
+    current_id = get_image_id()
+    if previous_id == current_id:
+        success("Container image is already up to date.")
+    else:
+        success("Container image rebuilt.")
+
+
+def reinstall():
+    """Reinstall NVCT and regenerate the CDI configuration."""
+    install_nvct()
+    install_cdi()
+    success("NVCT and CDI configuration reinstalled.")
+
+
 cli = typer.Typer(
     context_settings={"allow_interspersed_args": False},
     add_completion=False,
 )
 cli.command()(main)
 
+management_cli = typer.Typer(add_completion=False)
+management_cli.command()(update)
+management_cli.command()(reinstall)
+
 
 def app():
-    cli()
+    if len(sys.argv) > 1 and sys.argv[1] in {"update", "reinstall"}:
+        management_cli()
+    else:
+        cli()

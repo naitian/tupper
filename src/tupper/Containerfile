@@ -1,4 +1,7 @@
-FROM docker.io/ubuntu:22.04
+FROM docker.io/node:24-bookworm-slim
+
+# Clear the Node base image's entrypoint so container commands run directly.
+ENTRYPOINT []
 
 # Avoid interactive prompts during package installation
 ENV DEBIAN_FRONTEND=noninteractive
@@ -9,32 +12,17 @@ RUN apt-get update && apt-get install -y \
     git \
     build-essential \
     ca-certificates \
-    nodejs \
-    npm \
     && apt-get clean \
     && rm -rf /var/lib/apt/lists/*
 
 RUN curl -fsSL https://pixi.sh/install.sh | sh
-ENV PATH="/root/.pixi/bin:${PATH}"
+ENV PATH="/root/.pixi/bin:/root/.local/bin:${PATH}"
 RUN curl -LsSf https://astral.sh/uv/install.sh | sh
 
-# ── Claude CLI (Anthropic coding agent CLI) ──────────────────────────────────
-# https://docs.anthropic.com/en/docs/claude-code/setup
-# Install the claude CLI so AI agents can be invoked inside the sandbox container
-RUN curl -fsSL https://claude.ai/install.sh | bash
-ENV PATH="/root/.local/bin:${PATH}"
-RUN cat > /root/.claude.json << EOF
-{
-  "hasCompletedOnboarding": true,
-  "projects": {
-    "/workspace": {
-      "hasTrustDialogAccepted": true,
-      "projectOnboardingSeenCount": 0,
-      "hasCompletedProjectOnboarding": true
-    }
-  }
-}
-EOF
+# ── Pi coding agent ──────────────────────────────────────────────────────────
+# Install globally so ~/.pi/agent can be mounted without hiding the executable.
+RUN npm install -g --ignore-scripts @earendil-works/pi-coding-agent \
+    && npm cache clean --force
 
 # ── Workspace ────────────────────────────────────────────────────────────────
 WORKDIR /workspace
